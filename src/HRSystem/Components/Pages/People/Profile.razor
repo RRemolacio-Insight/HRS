@@ -1,0 +1,296 @@
+@page "/people/{Id:int}"
+@inject EmployeeService People
+@inject LeaveService Leave
+@inject ToastService Toasts
+@inject AppEvents Events
+@inject TimeProvider Clock
+
+<PageTitle>@(_person?.FullName ?? "Profile") · Northwind People</PageTitle>
+
+<div class="page">
+    <div style="margin-bottom: 16px;"><a class="back-link" href="people"><Icon Name="chevron-left" Size="14" /> People</a></div>
+
+    @if (_loaded && _person is null)
+    {
+        <div class="panel"><EmptyState Title="This person doesn't exist" IconName="people">They may have been removed. <a href="people">Back to the directory</a>.</EmptyState></div>
+    }
+    else if (_person is { } p)
+    {
+        <section class="panel" style="margin-bottom: 20px;">
+            <div class="profile-head">
+                <Avatar Name="@p.FullName" Size="lg" />
+                <div style="flex: 1; min-width: 0;">
+                    <h1 class="page-title">@p.FullName</h1>
+                    <div class="meta">
+                        <span>@p.JobTitle</span>
+                        @if (p.Department is not null)
+                        {
+                            <span class="sep"></span>
+                            <a href="people?team=@p.DepartmentId">@p.Department.Name</a>
+                        }
+                        <span class="sep"></span>
+                        <span class="mono">@p.EmployeeNumber</span>
+                        <Badge Employment="p.Status" />
+                    </div>
+                </div>
+                <div class="actions">
+                    @if (p.Status == EmploymentStatus.Terminated)
+                    {
+                        <button class="btn" @onclick="ReinstateAsync"><Icon Name="undo" /> Reinstate</button>
+                    }
+                    else
+                    {
+                        <a class="btn" href="time-off?new=1&person=@p.Id"><Icon Name="calendar" /> Book time off</a>
+                        <button class="btn btn-danger hide-sm" @onclick="OpenOffboard"><Icon Name="logout" /> Offboard</button>
+                    }
+                    <a class="btn btn-primary" href="people/@p.Id/edit"><Icon Name="edit" /> Edit</a>
+                </div>
+            </div>
+        </section>
+
+        <div class="grid-1-2">
+            <div class="stack">
+                <section class="panel">
+                    <div class="panel-head"><h2>Details</h2></div>
+                    <div class="panel-body">
+                        <dl class="dl">
+                            <dt>Email</dt>
+                            <dd><a href="mailto:@p.Email">@p.Email</a></dd>
+                            <dt>Phone</dt>
+                            <dd class="num">@(p.Phone ?? "—")</dd>
+                            <dt>Location</dt>
+                            <dd>@(p.Location ?? "—")</dd>
+                            <dt>Employment</dt>
+                            <dd>@p.EmploymentType.Label()</dd>
+                            <dt>Started</dt>
+                            <dd>@Fmt.Date(p.HireDate) <span class="muted">· @Fmt.Tenure(p.HireDate, p.TerminationDate ?? _today)</span></dd>
+                            @if (p.TerminationDate is { } left)
+                            {
+                                <dt>Last day</dt>
+                                <dd>@Fmt.Date(left)</dd>
+                            }
+                            <dt>Salary</dt>
+                            <dd class="num">
+                                @if (_showSalary)
+                                {
+                                    <span>@Fmt.Money(p.AnnualSalary) <span class="muted">/ year</span></span>
+                                }
+                                else
+                                {
+                                    <span class="muted">••••••</span>
+                                }
+                                <button class="reveal" @onclick="() => _showSalary = !_showSalary">@(_showSalary ? "Hide" : "Show")</button>
+                            </dd>
+                        </dl>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-head"><h2>Reporting line</h2></div>
+                    <div class="panel-body chain">
+                        @if (p.Manager is { } m)
+                        {
+                            <a class="person" href="people/@m.Id">
+                                <Avatar Name="@m.FullName" Size="sm" />
+                                <span class="person-text"><span class="person-name" style="display:block">@m.FullName</span><span class="person-sub" style="display:block">@m.JobTitle</span></span>
+                            </a>
+                            <div class="line"></div>
+                        }
+                        <div class="person self">
+                            <Avatar Name="@p.FullName" Size="sm" />
+                            <span class="person-text"><span class="person-name" style="display:block">@p.FirstName</span><span class="person-sub" style="display:block">@p.JobTitle</span></span>
+                        </div>
+                        @if (p.DirectReports.Count > 0)
+                        {
+                            <div class="reports">
+                                @foreach (var r in p.DirectReports.OrderBy(r => r.FirstName))
+                                {
+                                    <a class="person" href="people/@r.Id" @key="r.Id">
+                                        <Avatar Name="@r.FullName" Size="sm" />
+                                        <span class="person-text"><span class="person-name" style="display:block">@r.FullName</span><span class="person-sub" style="display:block">@r.JobTitle</span></span>
+                                    </a>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="muted" style="margin: 8px 0 0; font-size: 12.5px;">No direct reports.</p>
+                        }
+                    </div>
+                </section>
+            </div>
+
+            <div class="stack">
+                <section class="panel">
+                    <div class="panel-head">
+                        <h2>Time off balance</h2>
+                        <span class="hint">@_today.Year</span>
+                    </div>
+                    <div class="panel-body">
+                        @foreach (var b in _balances.Where(b => b.Allowance is not null))
+                        {
+                            <div class="balance">
+                                <div class="balance-top">
+                                    <div><b>@b.Type.Label()</b> <span>· @b.Used used@(b.Pending > 0 ? $", {b.Pending} pending" : "") of @b.Allowance</span></div>
+                                    <div><span class="left num">@b.Remaining</span> <span>left</span></div>
+                                </div>
+                                <div class="meter" role="img" aria-label="@b.Used used, @b.Pending pending, @b.Remaining remaining of @b.Allowance days">
+                                    <i class="used" style="width: @Pct(b.Used, b.Allowance!.Value)%"></i>
+                                    <i class="pending" style="width: @Pct(b.Pending, b.Allowance!.Value)%"></i>
+                                </div>
+                            </div>
+                        }
+                        @{
+                            var uncapped = _balances.Where(b => b.Allowance is null && b.Used + b.Pending > 0).ToList();
+                        }
+                        @if (uncapped.Count > 0)
+                        {
+                            <p class="muted" style="margin: 10px 0 0; font-size: 12.5px;">
+                                Also this year: @string.Join(", ", uncapped.Select(b => $"{b.Used + b.Pending} days {b.Type.Label().ToLowerInvariant()}")).
+                            </p>
+                        }
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-head"><h2>Requests</h2><span class="hint">@p.LeaveRequests.Count total</span></div>
+                    <div class="panel-flush">
+                        @if (p.LeaveRequests.Count == 0)
+                        {
+                            <EmptyState IconName="calendar" Title="No time off yet" />
+                        }
+                        else
+                        {
+                            <table class="table">
+                                <tbody>
+                                    @foreach (var r in p.LeaveRequests.Take(_showAll ? int.MaxValue : 6))
+                                    {
+                                        <tr @key="r.Id">
+                                            <td class="nowrap">
+                                                <div style="font-weight: 600;">@Fmt.Range(r.StartDate, r.EndDate)</div>
+                                                <div class="person-sub">@Fmt.Days(r.Days)@(r.StartDate.Year != _today.Year ? $" · {r.StartDate.Year}" : "")</div>
+                                            </td>
+                                            <td><Badge Type="r.Type" /></td>
+                                            <td class="subtle hide-sm" style="max-width: 220px;">@r.Note</td>
+                                            <td class="right nowrap">
+                                                @if (CanCancel(r))
+                                                {
+                                                    <button class="btn btn-ghost btn-sm" @onclick="() => CancelAsync(r)">Cancel</button>
+                                                }
+                                                <Badge Leave="r.Status" />
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            @if (p.LeaveRequests.Count > 6)
+                            {
+                                <div class="table-foot"><button class="reveal" style="margin: 0;" @onclick="() => _showAll = !_showAll">@(_showAll ? "Show fewer" : $"Show all {p.LeaveRequests.Count}")</button></div>
+                            }
+                        }
+                    </div>
+                </section>
+            </div>
+        </div>
+
+        <Drawer @bind-Open="_offboardOpen" Title="@($"Offboard {p.FirstName}")" Subtitle="Record a last working day.">
+            <div class="drawer-body">
+                <div class="field">
+                    <label for="last-day">Last working day</label>
+                    <input id="last-day" class="input" type="date" @bind="_lastDay" />
+                </div>
+                <div class="callout warn">
+                    <b>What happens next</b>
+                    <ul style="margin: 6px 0 0; padding-left: 18px;">
+                        <li>@p.FirstName moves to <i>Former</i> and drops out of headcount.</li>
+                        @if (p.DirectReports.Count > 0)
+                        {
+                            <li>@p.DirectReports.Count direct @(p.DirectReports.Count == 1 ? "report moves" : "reports move") to @(p.Manager?.FullName ?? "no manager").</li>
+                        }
+                        <li>Pending time-off requests are cancelled.</li>
+                    </ul>
+                </div>
+                @if (_error is not null)
+                {
+                    <div class="form-error"><Icon Name="alert" /> @_error</div>
+                }
+            </div>
+            <footer class="drawer-foot">
+                <span class="spacer"></span>
+                <button class="btn" @onclick="() => _offboardOpen = false">Cancel</button>
+                <button class="btn btn-primary" @onclick="OffboardAsync">Confirm offboarding</button>
+            </footer>
+        </Drawer>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private Employee? _person;
+    private List<LeaveBalance> _balances = [];
+    private bool _loaded;
+    private bool _showSalary;
+    private bool _showAll;
+    private bool _offboardOpen;
+    private DateOnly _lastDay;
+    private DateOnly _today;
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _today = DateOnly.FromDateTime(Clock.GetLocalNow().DateTime);
+        _showSalary = false;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _person = await People.GetProfileAsync(Id);
+        _balances = _person is null ? [] : await Leave.BalancesAsync(Id, _today.Year);
+        _loaded = true;
+    }
+
+    private bool CanCancel(LeaveRequest r) =>
+        r.Status == LeaveStatus.Pending || (r.Status == LeaveStatus.Approved && r.StartDate > _today);
+
+    private async Task CancelAsync(LeaveRequest r)
+    {
+        var result = await Leave.CancelAsync(r.Id);
+        Toasts.Report(result, $"Cancelled {Fmt.Range(r.StartDate, r.EndDate)}.");
+        Events.NotifyLeaveChanged();
+        await LoadAsync();
+    }
+
+    private void OpenOffboard()
+    {
+        _lastDay = _today;
+        _error = null;
+        _offboardOpen = true;
+    }
+
+    private async Task OffboardAsync()
+    {
+        var result = await People.OffboardAsync(Id, _lastDay);
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+        _offboardOpen = false;
+        Toasts.Success($"{_person!.FirstName} has been offboarded.");
+        Events.NotifyLeaveChanged();
+        await LoadAsync();
+    }
+
+    private async Task ReinstateAsync()
+    {
+        var result = await People.ReinstateAsync(Id);
+        Toasts.Report(result, $"{_person!.FirstName} is active again.");
+        await LoadAsync();
+    }
+
+    private static string Pct(int part, int whole) =>
+        (whole == 0 ? 0 : Math.Round(Math.Min(100, part * 100.0 / whole), 1))
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+}

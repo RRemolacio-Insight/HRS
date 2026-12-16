@@ -1,0 +1,164 @@
+@page "/people"
+@inject EmployeeService People
+@inject DepartmentService Departments
+@inject NavigationManager Nav
+@inject TimeProvider Clock
+
+<PageTitle>People · Northwind People</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <div>
+            <h1 class="page-title">People <span class="count num">@(_rows?.Count)</span></h1>
+            <p class="page-lede">Everyone at Northwind, with their team, role and where they work.</p>
+        </div>
+        <div class="actions">
+            <a class="btn btn-primary" href="people/new"><Icon Name="plus" /> Add a person</a>
+        </div>
+    </header>
+
+    <section class="panel">
+        <div class="toolbar">
+            <label class="search">
+                <span class="sr-only">Search people</span>
+                <Icon Name="search" />
+                <input class="input" type="search" placeholder="Search name, email, title or ID"
+                       @bind="_search" @bind:event="oninput" @bind:after="LoadAsync" />
+            </label>
+            <select class="select" aria-label="Team" @bind="Team" @bind:after="OnTeamChanged">
+                <option value="">All teams</option>
+                @foreach (var d in _departments)
+                {
+                    <option value="@d.Id">@d.Name</option>
+                }
+            </select>
+            <div class="segmented" role="group" aria-label="Status">
+                @foreach (var (key, label) in Filters)
+                {
+                    <button type="button" class="@(_filter == key ? "on" : "")" @onclick="() => SetFilter(key)">@label</button>
+                }
+            </div>
+        </div>
+
+        @if (_rows is null)
+        {
+            <EmptyState Title="Loading people…" IconName="people" />
+        }
+        else if (_rows.Count == 0)
+        {
+            <EmptyState Title="No one matches" IconName="search">Try a different name, or clear the filters.</EmptyState>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>@SortButton("Name", PeopleSort.Name)</th>
+                            <th>@SortButton("Role", PeopleSort.Title)</th>
+                            <th class="hide-sm">@SortButton("Team", PeopleSort.Department)</th>
+                            <th class="hide-sm">Location</th>
+                            <th>@SortButton("Started", PeopleSort.HireDate)</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in _rows)
+                        {
+                            <tr class="clickable" @key="p.Id" @onclick="() => Nav.NavigateTo(Href(p))">
+                                <td>
+                                    <a class="person" href="@Href(p)" @onclick:stopPropagation>
+                                        <Avatar Name="@p.FullName" />
+                                        <span class="person-text">
+                                            <span class="person-name" style="display:block">@p.FullName</span>
+                                            <span class="person-sub" style="display:block">@p.Email</span>
+                                        </span>
+                                    </a>
+                                </td>
+                                <td>
+                                    <div>@p.JobTitle</div>
+                                    <div class="person-sub">@p.EmploymentType.Label()@(p.Manager is null ? "" : $" · reports to {p.Manager.FirstName}")</div>
+                                </td>
+                                <td class="hide-sm">@(p.Department?.Name ?? "—")</td>
+                                <td class="hide-sm subtle">@(p.Location ?? "—")</td>
+                                <td class="nowrap">
+                                    <div class="num">@Fmt.Date(p.HireDate)</div>
+                                    <div class="person-sub">@Fmt.Tenure(p.HireDate, p.TerminationDate ?? _today)</div>
+                                </td>
+                                <td><Badge Employment="p.Status" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="table-foot">Showing @_rows.Count @(_rows.Count == 1 ? "person" : "people")</div>
+        }
+    </section>
+</div>
+
+@code {
+    private static readonly (string Key, string Label)[] Filters =
+        [("current", "Current"), ("leave", "On leave"), ("former", "Former"), ("all", "All")];
+
+    [SupplyParameterFromQuery(Name = "team")]
+    public int? Team { get; set; }
+
+    private List<Department> _departments = [];
+    private List<Employee>? _rows;
+    private string? _search;
+    private string _filter = "current";
+    private PeopleSort _sort = PeopleSort.Name;
+    private bool _desc;
+    private DateOnly _today;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _today = DateOnly.FromDateTime(Clock.GetLocalNow().DateTime);
+        _departments = await Departments.ListAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var (status, includeFormer) = _filter switch
+        {
+            "leave" => (EmploymentStatus.OnLeave, false),
+            "former" => (EmploymentStatus.Terminated, true),
+            "all" => ((EmploymentStatus?)null, true),
+            _ => ((EmploymentStatus?)null, false)
+        };
+        _rows = await People.ListAsync(new PeopleQuery(_search, Team, status, includeFormer, _sort, _desc));
+    }
+
+    private Task OnTeamChanged()
+    {
+        Nav.NavigateTo(Nav.GetUriWithQueryParameter("team", Team), replace: true);
+        return LoadAsync();
+    }
+
+    private Task SetFilter(string key)
+    {
+        _filter = key;
+        return LoadAsync();
+    }
+
+    private Task SortBy(PeopleSort sort)
+    {
+        _desc = _sort == sort && !_desc;
+        _sort = sort;
+        return LoadAsync();
+    }
+
+    private static string Href(Employee p) => $"people/{p.Id}";
+
+    private RenderFragment SortButton(string label, PeopleSort sort) => __builder =>
+    {
+        <button type="button" class="th-sort @(_sort == sort ? "on" : "")" @onclick="() => SortBy(sort)">
+            @label
+            @if (_sort == sort)
+            {
+                <Icon Name="@(_desc ? "arrow-down" : "arrow-up")" Size="12" Stroke="2.2" />
+            }
+        </button>
+    };
+}

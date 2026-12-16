@@ -1,0 +1,166 @@
+@page "/departments"
+@inject DepartmentService Departments
+@inject EmployeeService People
+@inject ToastService Toasts
+
+<PageTitle>Departments · Northwind People</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <div>
+            <h1 class="page-title">Departments <span class="count num">@_items.Count</span></h1>
+            <p class="page-lede">How the company is organised, who leads each team and where hiring is happening.</p>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" @onclick="() => Open(null)"><Icon Name="plus" /> New department</button>
+        </div>
+    </header>
+
+    <div class="dept-grid">
+        @foreach (var s in _items)
+        {
+            var d = s.Department;
+            <article class="panel dept" @key="d.Id">
+                <div class="dept-top">
+                    <span class="chip">@d.Code</span>
+                    <button class="btn btn-ghost btn-icon btn-sm" @onclick="() => Open(d)" aria-label="Edit @d.Name"><Icon Name="edit" Size="14" /></button>
+                </div>
+                <h2>@d.Name</h2>
+                <p>@(d.Description ?? "No description yet.")</p>
+
+                <div class="dept-stats">
+                    <div><b class="num">@s.Headcount</b><span>@(s.Headcount == 1 ? "person" : "people")</span></div>
+                    <div><b class="num">@s.AverageTenureYears.ToString("0.0")</b><span>avg. years</span></div>
+                    <div><b class="num">@s.OpenRoles</b><span>open @(s.OpenRoles == 1 ? "role" : "roles")</span></div>
+                </div>
+
+                <div class="dept-foot">
+                    @if (d.Lead is { } lead)
+                    {
+                        <a class="person" href="people/@lead.Id">
+                            <Avatar Name="@lead.FullName" Size="sm" />
+                            <span class="person-text">
+                                <span class="person-name" style="display:block; font-size: 13px;">@lead.FullName</span>
+                                <span class="person-sub" style="display:block">Lead</span>
+                            </span>
+                        </a>
+                    }
+                    else
+                    {
+                        <span class="muted" style="font-size: 13px;">No lead assigned</span>
+                    }
+                    <a class="avatar-stack" href="people?team=@d.Id" title="See everyone in @d.Name">
+                        @foreach (var m in s.Preview)
+                        {
+                            <Avatar Name="@m.FullName" Size="sm" ShowTitle />
+                        }
+                        @if (s.Headcount > s.Preview.Count)
+                        {
+                            <span class="avatar avatar-sm" style="background: var(--surface-sunk); color: var(--ink-2);">+@(s.Headcount - s.Preview.Count)</span>
+                        }
+                    </a>
+                </div>
+                @if (s.OnLeaveToday > 0)
+                {
+                    <div class="muted" style="font-size: 12px; margin-top: 10px;">@s.OnLeaveToday out today</div>
+                }
+            </article>
+        }
+    </div>
+</div>
+
+<Drawer @bind-Open="_open" Title="@(_model.Id == 0 ? "New department" : $"Edit {_model.Name}")">
+    <EditForm Model="_model" OnValidSubmit="SaveAsync" FormName="department" style="display: contents;">
+        <DataAnnotationsValidator />
+        <div class="drawer-body">
+            @if (_error is not null)
+            {
+                <div class="form-error" role="alert" style="margin: 0;"><Icon Name="alert" /> <span>@_error</span></div>
+            }
+            <div class="fields" style="grid-template-columns: 1fr 110px;">
+                <div class="field">
+                    <label for="dname">Name</label>
+                    <InputText id="dname" class="input" @bind-Value="_model.Name" placeholder="e.g. Marketing" />
+                    <ValidationMessage For="() => _model.Name" />
+                </div>
+                <div class="field">
+                    <label for="dcode">Code</label>
+                    <InputText id="dcode" class="input mono" @bind-Value="_model.Code" maxlength="4" placeholder="MKT" style="text-transform: uppercase;" />
+                    <ValidationMessage For="() => _model.Code" />
+                </div>
+            </div>
+            <div class="field">
+                <label for="ddesc">What does this team do?</label>
+                <InputTextArea id="ddesc" class="input" @bind-Value="_model.Description" />
+            </div>
+            <div class="field">
+                <label for="dlead">Lead</label>
+                <InputSelect id="dlead" class="select" @bind-Value="_model.LeadId">
+                    <option value="">No lead</option>
+                    @foreach (var p in _people)
+                    {
+                        <option value="@p.Id">@p.Name — @p.Title</option>
+                    }
+                </InputSelect>
+            </div>
+        </div>
+        <footer class="drawer-foot">
+            @if (_model.Id != 0)
+            {
+                <button type="button" class="btn btn-danger" @onclick="DeleteAsync"><Icon Name="trash" Size="14" /> Delete</button>
+            }
+            <span class="spacer"></span>
+            <button type="button" class="btn" @onclick="() => _open = false">Cancel</button>
+            <button type="submit" class="btn btn-primary">@(_model.Id == 0 ? "Create" : "Save")</button>
+        </footer>
+    </EditForm>
+</Drawer>
+
+@code {
+    private List<DepartmentSummary> _items = [];
+    private List<PersonOption> _people = [];
+    private Department _model = new();
+    private bool _open;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync() => _items = await Departments.SummariesAsync();
+
+    private async Task Open(Department? d)
+    {
+        _model = d is null
+            ? new Department()
+            : new Department { Id = d.Id, Name = d.Name, Code = d.Code, Description = d.Description, LeadId = d.LeadId };
+        _error = null;
+        _people = await People.ManagerOptionsAsync();
+        _open = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        var isNew = _model.Id == 0;
+        var result = await Departments.SaveAsync(_model);
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+        _open = false;
+        Toasts.Success(isNew ? $"{_model.Name} created." : $"{_model.Name} updated.");
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync()
+    {
+        var result = await Departments.DeleteAsync(_model.Id);
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+        _open = false;
+        Toasts.Success($"{_model.Name} deleted.");
+        await LoadAsync();
+    }
+}

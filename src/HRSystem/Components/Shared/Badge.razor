@@ -1,0 +1,42 @@
+@using HRSystem.Domain
+
+<span class="@_class">@if (Type is { } t) { <i class="swatch lt-@t"></i> }@_text</span>
+
+@code {
+    [Parameter] public LeaveStatus? Leave { get; set; }
+    [Parameter] public EmploymentStatus? Employment { get; set; }
+    [Parameter] public OpeningStatus? Opening { get; set; }
+    [Parameter] public LeaveType? Type { get; set; }
+
+    private string _class = "badge";
+    private string _text = "";
+
+    protected override void OnParametersSet()
+    {
+        (var tone, _text) = (Leave, Employment, Opening, Type) switch
+        {
+            ({ } s, _, _, _) => (s switch
+            {
+                LeaveStatus.Approved => "badge-green",
+                LeaveStatus.Pending => "badge-amber",
+                LeaveStatus.Declined => "badge-clay",
+                _ => "badge-muted"
+            }, s.ToString()),
+            (_, { } e, _, _) => (e switch
+            {
+                EmploymentStatus.Active => "badge-green",
+                EmploymentStatus.OnLeave => "badge-slate",
+                _ => "badge-muted"
+            }, e == EmploymentStatus.Terminated ? "Former" : e.Label()),
+            (_, _, { } o, _) => (o switch
+            {
+                OpeningStatus.Open => "badge-green",
+                OpeningStatus.OnHold => "badge-amber",
+                _ => "badge-muted"
+            }, o.Label()),
+            (_, _, _, { } t) => ("plain badge-type", t.Label()),
+            _ => ("badge-muted", "")
+        };
+        _class = $"badge {tone}";
+    }
+}

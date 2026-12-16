@@ -1,0 +1,96 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject NavigationManager Nav
+@inject LeaveService Leave
+@inject AppEvents Events
+
+<div class="shell @(_navOpen ? "nav-open" : "")">
+    <aside class="sidebar" aria-label="Main navigation">
+        <a class="brand" href="">
+            <span class="brand-mark">N</span>
+            <span>
+                <span class="brand-name">Northwind</span><br />
+                <span class="brand-sub">People</span>
+            </span>
+        </a>
+
+        <nav class="nav">
+            <NavLink href="" Match="NavLinkMatch.All"><Icon Name="overview" /> Overview</NavLink>
+            <NavLink href="people"><Icon Name="people" /> People</NavLink>
+            <NavLink href="time-off">
+                <Icon Name="calendar" /> Time off
+                @if (_pending > 0)
+                {
+                    <span class="count" title="@_pending pending requests">@_pending</span>
+                }
+            </NavLink>
+            <NavLink href="departments"><Icon Name="building" /> Departments</NavLink>
+            <NavLink href="hiring"><Icon Name="briefcase" /> Hiring</NavLink>
+        </nav>
+
+        <div class="nav-label">Shortcuts</div>
+        <nav class="nav">
+            <NavLink href="people/new" Match="NavLinkMatch.All"><Icon Name="user-plus" /> Add a person</NavLink>
+        </nav>
+
+        <div class="sidebar-foot">
+            <Avatar Name="Rhea Valdez" Size="sm" />
+            <div class="who">
+                <b>Rhea Valdez</b>
+                <span>People Ops · Admin</span>
+            </div>
+        </div>
+    </aside>
+
+    <div class="main">
+        <div class="mobile-bar">
+            <button type="button" class="btn btn-ghost btn-icon" @onclick="() => _navOpen = !_navOpen" aria-label="Toggle navigation">
+                <Icon Name="menu" />
+            </button>
+            <span class="brand-mark">N</span>
+            <b>Northwind People</b>
+        </div>
+        @Body
+    </div>
+</div>
+
+<ToastHost />
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong on our side.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss" role="button" aria-label="Dismiss">✕</span>
+</div>
+
+@code {
+    private bool _navOpen;
+    private int _pending;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Nav.LocationChanged += OnLocationChanged;
+        Events.LeaveChanged += OnLeaveChanged;
+        await RefreshPendingAsync();
+    }
+
+    private async Task RefreshPendingAsync() =>
+        _pending = (await Leave.ListAsync(LeaveView.Pending)).Count;
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _navOpen = false;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnLeaveChanged() => _ = InvokeAsync(async () =>
+    {
+        await RefreshPendingAsync();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Nav.LocationChanged -= OnLocationChanged;
+        Events.LeaveChanged -= OnLeaveChanged;
+    }
+}

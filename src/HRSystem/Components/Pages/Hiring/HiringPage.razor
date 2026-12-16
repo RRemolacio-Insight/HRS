@@ -1,0 +1,272 @@
+@page "/hiring"
+@inject RecruitingService Recruiting
+@inject DepartmentService Departments
+@inject ToastService Toasts
+@inject TimeProvider Clock
+
+<PageTitle>Hiring · Northwind People</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <div>
+            <h1 class="page-title">Hiring</h1>
+            <p class="page-lede">Track candidates through each open role. Move people forward as they pass each step.</p>
+        </div>
+        <div class="actions">
+            <button class="btn" @onclick="OpenRoleDrawer"><Icon Name="plus" /> New role</button>
+            <button class="btn btn-primary" @onclick="OpenCandidateDrawer" disabled="@(_selected?.Status != OpeningStatus.Open)"><Icon Name="user-plus" /> Add candidate</button>
+        </div>
+    </header>
+
+    <div class="hiring">
+        <aside class="panel roles" aria-label="Roles">
+            @foreach (var o in _openings)
+            {
+                var active = o.Candidates.Count(c => c.Stage is not (CandidateStage.Hired or CandidateStage.Rejected));
+                <button class="role @(o.Id == _selected?.Id ? "on" : "") @(o.Status == OpeningStatus.Closed ? "closed" : "")" @key="o.Id" @onclick="() => _selected = o">
+                    <div class="role-title"><span>@o.Title</span><span class="n">@active</span></div>
+                    <div class="role-meta">@(o.Department?.Name ?? "No team") · @(o.Location ?? "Anywhere")</div>
+                    @if (o.Status != OpeningStatus.Open)
+                    {
+                        <div style="margin-top: 6px;"><Badge Opening="o.Status" /></div>
+                    }
+                </button>
+            }
+        </aside>
+
+        @if (_selected is { } role)
+        {
+            <section>
+                <div class="panel" style="padding: 16px 20px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+                    <div>
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <h2 style="font-family: var(--font-display); font-size: 21px;">@role.Title</h2>
+                            <Badge Opening="role.Status" />
+                        </div>
+                        <div class="muted" style="font-size: 13px; margin-top: 2px;">
+                            Opened @Fmt.Short(role.OpenedOn) · @(_today.DayNumber - role.OpenedOn.DayNumber) days open · @role.Candidates.Count total applicants
+                        </div>
+                    </div>
+                    <div class="actions">
+                        @if (role.Status == OpeningStatus.Open)
+                        {
+                            <button class="btn btn-sm" @onclick="() => SetStatusAsync(OpeningStatus.OnHold)"><Icon Name="pause" Size="13" /> Pause</button>
+                            <button class="btn btn-sm" @onclick="() => SetStatusAsync(OpeningStatus.Closed)"><Icon Name="lock" Size="13" /> Close role</button>
+                        }
+                        else
+                        {
+                            <button class="btn btn-sm" @onclick="() => SetStatusAsync(OpeningStatus.Open)"><Icon Name="play" Size="13" /> Reopen</button>
+                        }
+                    </div>
+                </div>
+
+                <div class="board">
+                    @foreach (var stage in RecruitingService.PipelineStages)
+                    {
+                        var cards = role.Candidates.Where(c => c.Stage == stage).OrderBy(c => c.StageChangedOn).ToList();
+                        <div class="column" @key="stage">
+                            <div class="column-head">@stage <span>@cards.Count</span></div>
+                            @if (cards.Count == 0)
+                            {
+                                <div class="column-empty">—</div>
+                            }
+                            @foreach (var c in cards)
+                            {
+                                var idx = Array.IndexOf(RecruitingService.PipelineStages, stage);
+                                var days = _today.DayNumber - c.StageChangedOn.DayNumber;
+                                <div class="card" @key="c.Id">
+                                    <div class="card-name">@c.FullName</div>
+                                    <div class="card-meta">@(c.Source ?? "Direct") · @(days == 0 ? "today" : $"{days}d in stage")</div>
+                                    @if (role.Status != OpeningStatus.Closed && stage != CandidateStage.Hired)
+                                    {
+                                        <div class="card-actions">
+                                            <button class="btn btn-ghost btn-icon btn-sm" disabled="@(idx == 0)" title="Move back" aria-label="Move @c.FullName back" @onclick="() => MoveAsync(c, RecruitingService.PipelineStages[idx - 1])"><Icon Name="chevron-left" Size="14" /></button>
+                                            <button class="btn btn-ghost btn-icon btn-sm" title="Advance to @RecruitingService.PipelineStages[idx + 1]" aria-label="Advance @c.FullName" @onclick="() => MoveAsync(c, RecruitingService.PipelineStages[idx + 1])"><Icon Name="chevron-right" Size="14" /></button>
+                                            <span class="spacer"></span>
+                                            <button class="btn btn-ghost btn-icon btn-sm reject" title="Reject" aria-label="Reject @c.FullName" @onclick="() => MoveAsync(c, CandidateStage.Rejected)"><Icon Name="x" Size="14" /></button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                @{ var rejected = role.Candidates.Where(c => c.Stage == CandidateStage.Rejected).ToList(); }
+                @if (rejected.Count > 0)
+                {
+                    <details class="rejected">
+                        <summary>@rejected.Count not progressed</summary>
+                        <ul>
+                            @foreach (var c in rejected)
+                            {
+                                <li @key="c.Id">
+                                    @c.FullName
+                                    @if (role.Status != OpeningStatus.Closed)
+                                    {
+                                        <button class="btn btn-ghost btn-icon btn-sm" title="Restore to Applied" aria-label="Restore @c.FullName" @onclick="() => MoveAsync(c, CandidateStage.Applied)"><Icon Name="undo" Size="13" /></button>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    </details>
+                }
+            </section>
+        }
+        else
+        {
+            <div class="panel"><EmptyState IconName="briefcase" Title="No roles yet">Create a role to start tracking candidates.</EmptyState></div>
+        }
+    </div>
+</div>
+
+<Drawer @bind-Open="_candidateOpen" Title="Add candidate" Subtitle="@(_selected is null ? null : $"For {_selected.Title}")">
+    <EditForm Model="_candidate" OnValidSubmit="AddCandidateAsync" FormName="candidate" style="display: contents;">
+        <DataAnnotationsValidator />
+        <div class="drawer-body">
+            @if (_error is not null)
+            {
+                <div class="form-error" role="alert" style="margin: 0;"><Icon Name="alert" /> <span>@_error</span></div>
+            }
+            <div class="field">
+                <label for="cname">Full name</label>
+                <InputText id="cname" class="input" @bind-Value="_candidate.FullName" />
+                <ValidationMessage For="() => _candidate.FullName" />
+            </div>
+            <div class="field">
+                <label for="cemail">Email</label>
+                <InputText id="cemail" type="email" class="input" @bind-Value="_candidate.Email" />
+                <ValidationMessage For="() => _candidate.Email" />
+            </div>
+            <div class="field">
+                <span class="label">Source</span>
+                <div class="choice-row">
+                    @foreach (var s in Sources)
+                    {
+                        <button type="button" class="choice @(_candidate.Source == s ? "on" : "")" @onclick="() => _candidate.Source = s">@s</button>
+                    }
+                </div>
+            </div>
+        </div>
+        <footer class="drawer-foot">
+            <span class="spacer"></span>
+            <button type="button" class="btn" @onclick="() => _candidateOpen = false">Cancel</button>
+            <button type="submit" class="btn btn-primary">Add to Applied</button>
+        </footer>
+    </EditForm>
+</Drawer>
+
+<Drawer @bind-Open="_roleOpen" Title="New role" Subtitle="It opens immediately and appears in the list.">
+    <EditForm Model="_role" OnValidSubmit="AddRoleAsync" FormName="role" style="display: contents;">
+        <DataAnnotationsValidator />
+        <div class="drawer-body">
+            <div class="field">
+                <label for="rtitle">Title</label>
+                <InputText id="rtitle" class="input" @bind-Value="_role.Title" placeholder="e.g. Data Engineer" />
+                <ValidationMessage For="() => _role.Title" />
+            </div>
+            <div class="field">
+                <label for="rteam">Team</label>
+                <InputSelect id="rteam" class="select" @bind-Value="_role.DepartmentId">
+                    <option value="">No team</option>
+                    @foreach (var d in _departments)
+                    {
+                        <option value="@d.Id">@d.Name</option>
+                    }
+                </InputSelect>
+            </div>
+            <div class="field">
+                <label for="rloc">Location</label>
+                <InputText id="rloc" class="input" @bind-Value="_role.Location" placeholder="City or Remote" />
+            </div>
+        </div>
+        <footer class="drawer-foot">
+            <span class="spacer"></span>
+            <button type="button" class="btn" @onclick="() => _roleOpen = false">Cancel</button>
+            <button type="submit" class="btn btn-primary">Open role</button>
+        </footer>
+    </EditForm>
+</Drawer>
+
+@code {
+    private static readonly string[] Sources = ["Referral", "LinkedIn", "Careers page", "Agency", "Event"];
+
+    private List<JobOpening> _openings = [];
+    private List<Department> _departments = [];
+    private JobOpening? _selected;
+    private DateOnly _today;
+
+    private bool _candidateOpen;
+    private bool _roleOpen;
+    private Candidate _candidate = new();
+    private JobOpening _role = new();
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _today = DateOnly.FromDateTime(Clock.GetLocalNow().DateTime);
+        _departments = await Departments.ListAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync(int? selectId = null)
+    {
+        var keep = selectId ?? _selected?.Id;
+        _openings = await Recruiting.OpeningsAsync();
+        _selected = _openings.FirstOrDefault(o => o.Id == keep) ?? _openings.FirstOrDefault();
+    }
+
+    private async Task MoveAsync(Candidate c, CandidateStage stage)
+    {
+        var result = await Recruiting.MoveAsync(c.Id, stage);
+        Toasts.Report(result, stage switch
+        {
+            CandidateStage.Rejected => $"{c.FullName} marked as not progressing.",
+            CandidateStage.Hired => $"{c.FullName} hired. Add them to People when they sign.",
+            _ => $"{c.FullName} moved to {stage}."
+        });
+        await LoadAsync();
+    }
+
+    private async Task SetStatusAsync(OpeningStatus status)
+    {
+        var result = await Recruiting.SetOpeningStatusAsync(_selected!.Id, status);
+        Toasts.Report(result, $"{_selected.Title} is now {status.Label().ToLowerInvariant()}.");
+        await LoadAsync();
+    }
+
+    private void OpenCandidateDrawer()
+    {
+        _candidate = new Candidate { JobOpeningId = _selected?.Id ?? 0, Source = "LinkedIn" };
+        _error = null;
+        _candidateOpen = true;
+    }
+
+    private void OpenRoleDrawer()
+    {
+        _role = new JobOpening();
+        _roleOpen = true;
+    }
+
+    private async Task AddCandidateAsync()
+    {
+        var result = await Recruiting.AddCandidateAsync(_candidate);
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+        _candidateOpen = false;
+        Toasts.Success($"{_candidate.FullName} added.");
+        await LoadAsync();
+    }
+
+    private async Task AddRoleAsync()
+    {
+        var result = await Recruiting.AddOpeningAsync(_role);
+        _roleOpen = false;
+        Toasts.Report(result, $"{_role.Title} is open.");
+        await LoadAsync();
+        _selected = _openings.Where(o => o.Title == _role.Title.Trim()).MaxBy(o => o.Id) ?? _selected;
+    }
+}

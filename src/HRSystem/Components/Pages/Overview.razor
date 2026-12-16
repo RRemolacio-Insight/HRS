@@ -1,0 +1,233 @@
+@page "/"
+@inject DashboardService Dashboard
+@inject LeaveService Leave
+@inject ToastService Toasts
+@inject AppEvents Events
+@inject TimeProvider Clock
+
+<PageTitle>Overview · Northwind People</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <div>
+            <div class="eyebrow">@_today.ToString("dddd, d MMMM")</div>
+            <h1 class="page-title">Overview</h1>
+        </div>
+        <div class="actions">
+            <a class="btn" href="time-off"><Icon Name="calendar" /> Team calendar</a>
+            <a class="btn btn-primary" href="people/new"><Icon Name="plus" /> Add a person</a>
+        </div>
+    </header>
+
+    @if (_data is null)
+    {
+        <div class="metrics"><div class="metric"><div class="metric-label">Loading…</div></div></div>
+    }
+    else
+    {
+        var growth = _data.Headcount - _data.HeadcountYearAgo;
+        <section class="metrics" aria-label="Key numbers">
+            <div class="metric">
+                <div class="metric-label">Headcount</div>
+                <div class="metric-value">@_data.Headcount</div>
+                <div class="metric-foot">
+                    <span class="@(growth >= 0 ? "delta-up" : "delta-down")">@(growth >= 0 ? "+" : "")@growth</span> since @_today.AddYears(-1).ToString("MMM yyyy")
+                </div>
+            </div>
+            <div class="metric">
+                <div class="metric-label">Joined in last 90 days</div>
+                <div class="metric-value">@_data.JoinedLast90Days</div>
+                <div class="metric-foot">@_data.LeftLast90Days left in the same period</div>
+            </div>
+            <div class="metric">
+                <div class="metric-label">Out today</div>
+                <div class="metric-value">@_data.OutToday.Count</div>
+                <div class="metric-foot">@Percent(_data.OutToday.Count, _data.Headcount) of the company</div>
+            </div>
+            <div class="metric">
+                <div class="metric-label">Open roles</div>
+                <div class="metric-value">@_data.OpenRoles</div>
+                <div class="metric-foot">@_data.ActiveCandidates candidates in progress</div>
+            </div>
+        </section>
+
+        <div class="grid-2-1">
+            <div class="stack">
+                <section class="panel">
+                    <div class="panel-head">
+                        <h2>Waiting on you</h2>
+                        <a class="hint" href="time-off">All requests</a>
+                    </div>
+                    <div class="panel-flush">
+                        @if (_data.Pending.Count == 0)
+                        {
+                            <EmptyState IconName="check" Title="You're all caught up">No time-off requests need a decision.</EmptyState>
+                        }
+                        else
+                        {
+                            <ul class="rows">
+                                @foreach (var r in _data.Pending)
+                                {
+                                    <li class="row" @key="r.Id">
+                                        <Avatar Name="@r.Employee!.FullName" />
+                                        <div class="row-main">
+                                            <div class="row-title"><a href="people/@r.EmployeeId">@r.Employee.FullName</a></div>
+                                            <div class="row-meta">
+                                                @r.Type.Label() · @Fmt.Range(r.StartDate, r.EndDate) · @Fmt.Days(r.Days)
+                                                @if (!string.IsNullOrEmpty(r.Note)) { <span> · “@r.Note”</span> }
+                                            </div>
+                                        </div>
+                                        <span class="row-side hide-sm">@Fmt.Ago(r.RequestedAt, _now)</span>
+                                        <div class="inline-actions">
+                                            <button class="btn btn-sm" @onclick="() => DecideAsync(r, false)" disabled="@_busy">Decline</button>
+                                            <button class="btn btn-sm btn-accent" @onclick="() => DecideAsync(r, true)" disabled="@_busy"><Icon Name="check" Size="14" /> Approve</button>
+                                        </div>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-head">
+                        <h2>Who's out today</h2>
+                        <span class="hint">@_today.ToString("ddd d MMM")</span>
+                    </div>
+                    <div class="panel-flush">
+                        @if (_data.OutToday.Count == 0)
+                        {
+                            <EmptyState IconName="sun" Title="Everyone's in">No approved time off today.</EmptyState>
+                        }
+                        else
+                        {
+                            <ul class="rows">
+                                @foreach (var r in _data.OutToday)
+                                {
+                                    <li @key="r.Id">
+                                        <a class="row" href="people/@r.EmployeeId">
+                                            <Avatar Name="@r.Employee!.FullName" />
+                                            <div class="row-main">
+                                                <div class="row-title">@r.Employee.FullName</div>
+                                                <div class="row-meta">@r.Employee.JobTitle · @(r.Employee.Department?.Name ?? "No team")</div>
+                                            </div>
+                                            <Badge Type="r.Type" />
+                                            <span class="row-side" style="min-width: 96px;">Back @Fmt.Short(NextWorkingDay(r.EndDate))</span>
+                                        </a>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                </section>
+            </div>
+
+            <div class="stack">
+                <section class="panel">
+                    <div class="panel-head">
+                        <h2>Headcount by team</h2>
+                        <a class="hint" href="departments">Departments</a>
+                    </div>
+                    <div class="panel-body">
+                        <div class="bars">
+                            @{ var max = Math.Max(1, _data.ByDepartment.Select(d => d.Count).DefaultIfEmpty(1).Max()); }
+                            @foreach (var d in _data.ByDepartment)
+                            {
+                                <a class="bar-row" href="people?team=@d.Id" @key="d.Id">
+                                    <span class="name">@d.Name</span>
+                                    <span class="bar-track"><span class="bar-fill" style="display:block; width: @(d.Count * 100 / max)%"></span></span>
+                                    <span class="n">@d.Count</span>
+                                </a>
+                            }
+                        </div>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-head"><h2>Work anniversaries</h2><span class="hint">Next 30 days</span></div>
+                    <div class="panel-flush">
+                        @if (_data.Anniversaries.Count == 0)
+                        {
+                            <EmptyState IconName="award" Title="None coming up" />
+                        }
+                        else
+                        {
+                            <ul class="rows">
+                                @foreach (var a in _data.Anniversaries)
+                                {
+                                    <li @key="a.Person.Id">
+                                        <a class="row" href="people/@a.Person.Id">
+                                            <div class="date-tile"><small>@a.Date.ToString("MMM")</small><b>@a.Date.Day</b></div>
+                                            <div class="row-main">
+                                                <div class="row-title">@a.Person.FullName</div>
+                                                <div class="row-meta">@a.Years @(a.Years == 1 ? "year" : "years") at Northwind</div>
+                                            </div>
+                                            @if (a.Date == _today) { <span class="badge badge-green">Today</span> }
+                                        </a>
+                                    </li>
+                                }
+                            </ul>
+                        }
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-head"><h2>Recently joined</h2></div>
+                    <div class="panel-flush">
+                        <ul class="rows">
+                            @foreach (var p in _data.RecentHires)
+                            {
+                                <li @key="p.Id">
+                                    <a class="row" href="people/@p.Id">
+                                        <Avatar Name="@p.FullName" />
+                                        <div class="row-main">
+                                            <div class="row-title">@p.FullName</div>
+                                            <div class="row-meta">@p.JobTitle</div>
+                                        </div>
+                                        <span class="row-side">@Fmt.Short(p.HireDate)</span>
+                                    </a>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </section>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private OverviewData? _data;
+    private DateOnly _today;
+    private DateTime _now;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _now = Clock.GetLocalNow().DateTime;
+        _today = DateOnly.FromDateTime(_now);
+        _data = await Dashboard.GetAsync();
+    }
+
+    private async Task DecideAsync(LeaveRequest request, bool approve)
+    {
+        _busy = true;
+        var result = approve ? await Leave.ApproveAsync(request.Id) : await Leave.DeclineAsync(request.Id);
+        Toasts.Report(result, approve
+            ? $"Approved {request.Employee!.FirstName}'s {request.Type.Label().ToLowerInvariant()}."
+            : $"Declined {request.Employee!.FirstName}'s request.");
+        _data = await Dashboard.GetAsync();
+        Events.NotifyLeaveChanged();
+        _busy = false;
+    }
+
+    private static string Percent(int part, int whole) =>
+        whole == 0 ? "0%" : $"{Math.Round(part * 100.0 / whole)}%";
+
+    private static DateOnly NextWorkingDay(DateOnly end)
+    {
+        var d = end.AddDays(1);
+        while (d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) d = d.AddDays(1);
+        return d;
+    }
+}

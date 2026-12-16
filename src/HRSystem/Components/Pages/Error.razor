@@ -1,0 +1,28 @@
+@page "/Error"
+@attribute [ExcludeFromInteractiveRouting]
+@using System.Diagnostics
+
+<PageTitle>Error · Northwind People</PageTitle>
+
+<div class="page page-narrow">
+    <div class="not-found">
+        <div class="eyebrow">Error</div>
+        <h1 class="page-title">That didn't work</h1>
+        <p class="page-lede" style="margin: 10px auto 22px;">An unexpected error occurred while handling your request.</p>
+        @if (!string.IsNullOrEmpty(RequestId))
+        {
+            <p class="muted">Reference <span class="mono">@RequestId</span></p>
+        }
+        <a class="btn" href="">Back to overview</a>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

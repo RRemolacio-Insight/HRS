@@ -1,0 +1,379 @@
+@page "/time-off"
+@inject LeaveService Leave
+@inject EmployeeService People
+@inject ToastService Toasts
+@inject AppEvents Events
+@inject NavigationManager Nav
+@inject TimeProvider Clock
+
+<PageTitle>Time off · Northwind People</PageTitle>
+
+<div class="page">
+    <header class="page-header">
+        <div>
+            <h1 class="page-title">Time off</h1>
+            <p class="page-lede">Approve requests and see who's away. Allowances are @LeaveCalendar.AnnualAllowance(LeaveType.Vacation) vacation and @LeaveCalendar.AnnualAllowance(LeaveType.Sick) sick days a year, counted in working days.</p>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" @onclick="() => OpenDrawer(null)"><Icon Name="plus" /> New request</button>
+        </div>
+    </header>
+
+    <section class="panel" style="margin-bottom: 20px;">
+        <div class="panel-head">
+            <h2>@Fmt.Range(_windowStart, _windowStart.AddDays(Span - 1))</h2>
+            <div class="actions">
+                <div class="legend hide-sm">
+                    @foreach (var t in Enum.GetValues<LeaveType>())
+                    {
+                        <span><i class="lt-@t"></i>@t.Label()</span>
+                    }
+                </div>
+                <div class="segmented" style="margin-left: 8px;">
+                    <button type="button" @onclick="() => ShiftAsync(-7)" aria-label="Previous week"><Icon Name="chevron-left" Size="14" /></button>
+                    <button type="button" @onclick="() => ShiftAsync(0)">Today</button>
+                    <button type="button" @onclick="() => ShiftAsync(7)" aria-label="Next week"><Icon Name="chevron-right" Size="14" /></button>
+                </div>
+            </div>
+        </div>
+        <div class="calendar" style="margin-top: 12px;">
+            @{
+                var days = Enumerable.Range(0, Span).Select(i => _windowStart.AddDays(i)).ToList();
+                var byPerson = _absences.GroupBy(a => a.EmployeeId).ToList();
+            }
+            <div class="cal" style="grid-template-columns: minmax(180px, 220px) repeat(@Span, minmax(38px, 1fr));">
+                <div class="cal-head">
+                    <div class="cal-day" style="text-align: left; padding-left: 20px;">@byPerson.Count away</div>
+                    @foreach (var d in days)
+                    {
+                        <div class="cal-day @(IsWeekend(d) ? "weekend" : "") @(d == _today ? "today" : "")">
+                            @(d.ToString("ddd")[..2])
+                            <b>@d.Day</b>
+                        </div>
+                    }
+                </div>
+                @if (byPerson.Count == 0)
+                {
+                    <div style="grid-column: 1 / -1;"><EmptyState IconName="sun" Title="No one is away in this window" /></div>
+                }
+                @foreach (var group in byPerson)
+                {
+                    var person = group.First().Employee!;
+                    <div class="cal-row" @key="group.Key">
+                        <a class="cal-name" href="people/@person.Id">
+                            <Avatar Name="@person.FullName" Size="sm" />
+                            <span>@person.FullName</span>
+                        </a>
+                        @foreach (var d in days)
+                        {
+                            var r = group.FirstOrDefault(x => x.StartDate <= d && x.EndDate >= d);
+                            <div class="cal-cell @(IsWeekend(d) ? "weekend" : "")" title="@(r is null ? null : $"{person.FirstName} · {r.Type.Label()} · {Fmt.Range(r.StartDate, r.EndDate)}")">
+                                @if (r is not null)
+                                {
+                                    <span class="blk lt-@r.Type @(d == r.StartDate || d == days[0] ? "start" : "") @(d == r.EndDate || d == days[^1] ? "end" : "")"
+                                          style="@(IsWeekend(d) ? "opacity: .45" : null)"></span>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="@(_view == LeaveView.Pending)" class="@(_view == LeaveView.Pending ? "on" : "")" @onclick="() => SetViewAsync(LeaveView.Pending)">
+                Needs decision @if (_pendingCount > 0) { <span class="n">@_pendingCount</span> }
+            </button>
+            <button role="tab" aria-selected="@(_view == LeaveView.Upcoming)" class="@(_view == LeaveView.Upcoming ? "on" : "")" @onclick="() => SetViewAsync(LeaveView.Upcoming)">Upcoming</button>
+            <button role="tab" aria-selected="@(_view == LeaveView.History)" class="@(_view == LeaveView.History ? "on" : "")" @onclick="() => SetViewAsync(LeaveView.History)">History</button>
+        </div>
+
+        @if (_rows.Count == 0)
+        {
+            <EmptyState IconName="@(_view == LeaveView.Pending ? "check" : "calendar")"
+                        Title="@(_view switch { LeaveView.Pending => "Nothing waiting for a decision", LeaveView.Upcoming => "No upcoming time off", _ => "No past requests" })" />
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Person</th>
+                            <th>Type</th>
+                            <th>Dates</th>
+                            <th class="right">Days</th>
+                            <th class="hide-sm">Note</th>
+                            <th class="right">@(_view == LeaveView.Pending ? "Requested" : "Status")</th>
+                            @if (_view != LeaveView.History) { <th></th> }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _rows.Take(_view == LeaveView.History ? _historyLimit : int.MaxValue))
+                        {
+                            <tr @key="r.Id">
+                                <td>
+                                    <a class="person" href="people/@r.EmployeeId">
+                                        <Avatar Name="@r.Employee!.FullName" Size="sm" />
+                                        <span class="person-text">
+                                            <span class="person-name" style="display:block">@r.Employee.FullName</span>
+                                            <span class="person-sub" style="display:block">@(r.Employee.Department?.Name ?? "No team")</span>
+                                        </span>
+                                    </a>
+                                </td>
+                                <td><Badge Type="r.Type" /></td>
+                                <td class="nowrap">@Fmt.Range(r.StartDate, r.EndDate)@(r.StartDate.Year != _today.Year ? $" {r.StartDate.Year}" : "")</td>
+                                <td class="right num">@r.Days</td>
+                                <td class="hide-sm subtle" style="max-width: 260px;">@r.Note</td>
+                                <td class="right nowrap">
+                                    @if (_view == LeaveView.Pending)
+                                    {
+                                        <span class="muted">@Fmt.Ago(r.RequestedAt, _now)</span>
+                                    }
+                                    else
+                                    {
+                                        <Badge Leave="r.Status" />
+                                    }
+                                </td>
+                                @if (_view == LeaveView.Pending)
+                                {
+                                    <td class="right">
+                                        <div class="inline-actions" style="justify-content: flex-end;">
+                                            <button class="btn btn-sm" disabled="@_busy" @onclick="() => DecideAsync(r, false)">Decline</button>
+                                            <button class="btn btn-sm btn-accent" disabled="@_busy" @onclick="() => DecideAsync(r, true)"><Icon Name="check" Size="14" /> Approve</button>
+                                        </div>
+                                    </td>
+                                }
+                                else if (_view == LeaveView.Upcoming)
+                                {
+                                    <td class="right">
+                                        @if (r.StartDate > _today)
+                                        {
+                                            <button class="btn btn-ghost btn-sm" disabled="@_busy" @onclick="() => CancelAsync(r)">Cancel</button>
+                                        }
+                                        else
+                                        {
+                                            <span class="muted" style="font-size: 12.5px;">In progress</span>
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (_view == LeaveView.History && _rows.Count > _historyLimit)
+            {
+                <div class="table-foot"><button class="reveal" style="margin: 0;" @onclick="() => _historyLimit += 25">Show more · @(_rows.Count - _historyLimit) remaining</button></div>
+            }
+        }
+    </section>
+</div>
+
+<Drawer @bind-Open="_drawerOpen" Title="New time-off request" Subtitle="Submitted requests wait for approval.">
+    <EditForm Model="_draft" OnValidSubmit="SubmitAsync" FormName="leave" style="display: contents;">
+        <DataAnnotationsValidator />
+        <div class="drawer-body">
+            @if (_error is not null)
+            {
+                <div class="form-error" role="alert" style="margin: 0;"><Icon Name="alert" /> <span>@_error</span></div>
+            }
+            <div class="field">
+                <label for="who">Who's taking time off?</label>
+                <InputSelect id="who" class="select" @bind-Value="_draft.EmployeeId" @bind-Value:after="RefreshPreviewAsync">
+                    <option value="0">Choose a person</option>
+                    @foreach (var p in _people)
+                    {
+                        <option value="@p.Id">@p.Name</option>
+                    }
+                </InputSelect>
+                <ValidationMessage For="() => _draft.EmployeeId" />
+            </div>
+
+            <div class="field">
+                <span class="label">Type</span>
+                <div class="choice-row">
+                    @foreach (var t in Enum.GetValues<LeaveType>())
+                    {
+                        <button type="button" class="choice @(_draft.Type == t ? "on" : "")" @onclick="() => _draft.Type = t">
+                            <i class="swatch lt-@t"></i>@t.Label()
+                        </button>
+                    }
+                </div>
+            </div>
+
+            <div class="fields">
+                <div class="field">
+                    <label for="from">From</label>
+                    <InputDate id="from" class="input" @bind-Value="_draft.StartDate" @bind-Value:after="OnStartChangedAsync" />
+                    <ValidationMessage For="() => _draft.StartDate" />
+                </div>
+                <div class="field">
+                    <label for="to">To</label>
+                    <InputDate id="to" class="input" @bind-Value="_draft.EndDate" />
+                    <ValidationMessage For="() => _draft.EndDate" />
+                </div>
+            </div>
+
+            @if (PreviewDays is { } wd)
+            {
+                var balance = _preview.FirstOrDefault(b => b.Type == _draft.Type);
+                <div class="callout @(balance?.Remaining is { } rem && wd > rem ? "warn" : "")">
+                    <b>@Fmt.Days(wd)</b> of @_draft.Type.Label().ToLowerInvariant()
+                    @if (balance?.Remaining is { } remaining)
+                    {
+                        <span>&nbsp;· @(_people.FirstOrDefault(p => p.Id == _draft.EmployeeId)?.Name.Split(' ')[0] ?? "They") @(wd > remaining ? "only has" : "has") <b>@remaining</b> left in @_draft.StartDate!.Value.Year@(wd > remaining ? "" : $", leaving {remaining - wd}").</span>
+                    }
+                    else if (_draft.EmployeeId > 0)
+                    {
+                        <span>&nbsp;· not counted against an allowance.</span>
+                    }
+                </div>
+            }
+
+            <div class="field">
+                <label for="note">Note <span class="muted" style="font-weight: 400;">· optional</span></label>
+                <InputTextArea id="note" class="input" @bind-Value="_draft.Note" placeholder="Anything the approver should know" />
+            </div>
+        </div>
+        <footer class="drawer-foot">
+            <span class="spacer"></span>
+            <button type="button" class="btn" @onclick="() => _drawerOpen = false">Cancel</button>
+            <button type="submit" class="btn btn-primary" disabled="@_busy">Submit request</button>
+        </footer>
+    </EditForm>
+</Drawer>
+
+@code {
+    private const int Span = 14;
+
+    [SupplyParameterFromQuery(Name = "new")] public int? OpenNew { get; set; }
+    [SupplyParameterFromQuery(Name = "person")] public int? PersonId { get; set; }
+
+    private DateOnly _today;
+    private DateTime _now;
+    private DateOnly _windowStart;
+    private List<LeaveRequest> _absences = [];
+    private List<LeaveRequest> _rows = [];
+    private LeaveView _view = LeaveView.Pending;
+    private int _pendingCount;
+    private int _historyLimit = 25;
+    private bool _busy;
+
+    private bool _drawerOpen;
+    private LeaveDraft _draft = new();
+    private List<PersonOption> _people = [];
+    private List<LeaveBalance> _preview = [];
+    private string? _error;
+
+    private int? PreviewDays =>
+        _draft is { StartDate: { } s, EndDate: { } e } && e >= s ? LeaveCalendar.WorkingDays(s, e) : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _now = Clock.GetLocalNow().DateTime;
+        _today = DateOnly.FromDateTime(_now);
+        _windowStart = StartOfWeek(_today);
+        _people = await People.ManagerOptionsAsync();
+        await Task.WhenAll(LoadCalendarAsync(), LoadRowsAsync());
+
+        if (OpenNew == 1) OpenDrawer(PersonId);
+    }
+
+    private async Task LoadCalendarAsync() =>
+        _absences = await Leave.AbsencesAsync(_windowStart, _windowStart.AddDays(Span - 1));
+
+    private async Task LoadRowsAsync()
+    {
+        var pending = await Leave.ListAsync(LeaveView.Pending);
+        _pendingCount = pending.Count;
+        _rows = _view == LeaveView.Pending ? pending : await Leave.ListAsync(_view);
+    }
+
+    private async Task ShiftAsync(int days)
+    {
+        _windowStart = days == 0 ? StartOfWeek(_today) : _windowStart.AddDays(days);
+        await LoadCalendarAsync();
+    }
+
+    private async Task SetViewAsync(LeaveView view)
+    {
+        _view = view;
+        _historyLimit = 25;
+        await LoadRowsAsync();
+    }
+
+    private async Task DecideAsync(LeaveRequest r, bool approve)
+    {
+        _busy = true;
+        var result = approve ? await Leave.ApproveAsync(r.Id) : await Leave.DeclineAsync(r.Id);
+        Toasts.Report(result, approve ? $"Approved {r.Employee!.FirstName}'s time off." : $"Declined {r.Employee!.FirstName}'s request.");
+        await RefreshAllAsync();
+        _busy = false;
+    }
+
+    private async Task CancelAsync(LeaveRequest r)
+    {
+        _busy = true;
+        var result = await Leave.CancelAsync(r.Id);
+        Toasts.Report(result, $"Cancelled {r.Employee!.FirstName}'s time off.");
+        await RefreshAllAsync();
+        _busy = false;
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        await LoadCalendarAsync();
+        await LoadRowsAsync();
+        Events.NotifyLeaveChanged();
+    }
+
+    private void OpenDrawer(int? personId)
+    {
+        var start = _today.AddDays(1);
+        while (IsWeekend(start)) start = start.AddDays(1);
+        _draft = new LeaveDraft { EmployeeId = personId ?? 0, StartDate = start, EndDate = start };
+        _error = null;
+        _preview = [];
+        _drawerOpen = true;
+        _ = InvokeAsync(async () => { await RefreshPreviewAsync(); StateHasChanged(); });
+    }
+
+    private async Task OnStartChangedAsync()
+    {
+        if (_draft.StartDate is { } s && (_draft.EndDate is null || _draft.EndDate < s)) _draft.EndDate = s;
+        await RefreshPreviewAsync();
+    }
+
+    private async Task RefreshPreviewAsync()
+    {
+        _preview = _draft.EmployeeId > 0
+            ? await Leave.BalancesAsync(_draft.EmployeeId, (_draft.StartDate ?? _today).Year)
+            : [];
+    }
+
+    private async Task SubmitAsync()
+    {
+        _busy = true;
+        _error = null;
+        var result = await Leave.SubmitAsync(_draft);
+        _busy = false;
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        _drawerOpen = false;
+        Toasts.Success("Request submitted for approval.");
+        if (OpenNew == 1) Nav.NavigateTo("time-off", replace: true);
+        _view = LeaveView.Pending;
+        await RefreshAllAsync();
+    }
+
+    private static bool IsWeekend(DateOnly d) => d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+
+    private static DateOnly StartOfWeek(DateOnly d) => d.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+}

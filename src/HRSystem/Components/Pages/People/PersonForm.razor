@@ -1,0 +1,213 @@
+@page "/people/new"
+@page "/people/{Id:int}/edit"
+@inject EmployeeService People
+@inject DepartmentService Departments
+@inject NavigationManager Nav
+@inject ToastService Toasts
+
+<PageTitle>@(IsNew ? "Add a person" : $"Edit {_original}") · Northwind People</PageTitle>
+
+<div class="page page-narrow">
+    <div style="margin-bottom: 16px;">
+        <a class="back-link" href="@(IsNew ? "people" : $"people/{Id}")"><Icon Name="chevron-left" Size="14" /> @(IsNew ? "People" : _original)</a>
+    </div>
+
+    <header class="page-header">
+        <div>
+            <h1 class="page-title">@(IsNew ? "Add a person" : "Edit profile")</h1>
+            <p class="page-lede">@(IsNew ? "Set up their record before day one. You can change any of this later." : "Changes apply immediately across the directory.")</p>
+        </div>
+    </header>
+
+    @if (_model is null)
+    {
+        @if (_missing)
+        {
+            <div class="panel"><EmptyState Title="This person doesn't exist" IconName="people" /></div>
+        }
+    }
+    else
+    {
+        <EditForm Model="_model" OnValidSubmit="SaveAsync" FormName="person">
+            <DataAnnotationsValidator />
+
+            @if (_error is not null)
+            {
+                <div class="form-error" role="alert"><Icon Name="alert" /> @_error</div>
+            }
+
+            <section class="form-section">
+                <div>
+                    <h2>Personal</h2>
+                    <p>How they appear in the directory.</p>
+                </div>
+                <div class="fields">
+                    <div class="field">
+                        <label for="first">First name</label>
+                        <InputText id="first" class="input" @bind-Value="_model.FirstName" autocomplete="off" />
+                        <ValidationMessage For="() => _model.FirstName" />
+                    </div>
+                    <div class="field">
+                        <label for="last">Last name</label>
+                        <InputText id="last" class="input" @bind-Value="_model.LastName" autocomplete="off" />
+                        <ValidationMessage For="() => _model.LastName" />
+                    </div>
+                    <div class="field">
+                        <label for="email">Work email</label>
+                        <InputText id="email" type="email" class="input" @bind-Value="_model.Email" placeholder="name@northwind.work" />
+                        <ValidationMessage For="() => _model.Email" />
+                    </div>
+                    <div class="field">
+                        <label for="phone">Phone <span class="muted" style="font-weight: 400;">· optional</span></label>
+                        <InputText id="phone" type="tel" class="input" @bind-Value="_model.Phone" />
+                        <ValidationMessage For="() => _model.Phone" />
+                    </div>
+                </div>
+            </section>
+
+            <section class="form-section">
+                <div>
+                    <h2>Role</h2>
+                    <p>Their position and who they report to.</p>
+                </div>
+                <div class="fields">
+                    <div class="field span-2">
+                        <label for="title">Job title</label>
+                        <InputText id="title" class="input" @bind-Value="_model.JobTitle" placeholder="e.g. Product Designer" />
+                        <ValidationMessage For="() => _model.JobTitle" />
+                    </div>
+                    <div class="field">
+                        <label for="team">Team</label>
+                        <InputSelect id="team" class="select" @bind-Value="_model.DepartmentId">
+                            <option value="">No team</option>
+                            @foreach (var d in _departments)
+                            {
+                                <option value="@d.Id">@d.Name</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="field">
+                        <label for="manager">Manager</label>
+                        <InputSelect id="manager" class="select" @bind-Value="_model.ManagerId">
+                            <option value="">No manager</option>
+                            @foreach (var m in _managers)
+                            {
+                                <option value="@m.Id">@m.Name — @m.Title</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div class="field span-2">
+                        <span class="label">Employment type</span>
+                        <div class="choice-row" role="radiogroup" aria-label="Employment type">
+                            @foreach (var t in Enum.GetValues<EmploymentType>())
+                            {
+                                <button type="button" role="radio" aria-checked="@(_model.EmploymentType == t)"
+                                        class="choice @(_model.EmploymentType == t ? "on" : "")"
+                                        @onclick="() => _model.EmploymentType = t">@t.Label()</button>
+                            }
+                        </div>
+                    </div>
+                    @if (!IsNew && _model.Status != EmploymentStatus.Terminated)
+                    {
+                        <div class="field span-2">
+                            <span class="label">Status</span>
+                            <div class="choice-row" role="radiogroup" aria-label="Status">
+                                @foreach (var s in new[] { EmploymentStatus.Active, EmploymentStatus.OnLeave })
+                                {
+                                    <button type="button" role="radio" aria-checked="@(_model.Status == s)"
+                                            class="choice @(_model.Status == s ? "on" : "")"
+                                            @onclick="() => _model.Status = s">@s.Label()</button>
+                                }
+                            </div>
+                            <span class="help">Use <i>On leave</i> for extended absences like sabbaticals. To record someone leaving, use Offboard on their profile.</span>
+                        </div>
+                    }
+                </div>
+            </section>
+
+            <section class="form-section">
+                <div>
+                    <h2>Employment</h2>
+                    <p>Visible to People Ops only.</p>
+                </div>
+                <div class="fields">
+                    <div class="field">
+                        <label for="start">Start date</label>
+                        <InputDate id="start" class="input" @bind-Value="_model.HireDate" />
+                    </div>
+                    <div class="field">
+                        <label for="location">Location</label>
+                        <InputText id="location" class="input" @bind-Value="_model.Location" list="locations" placeholder="City or Remote" />
+                        <datalist id="locations">
+                            <option value="Manila"></option>
+                            <option value="Singapore"></option>
+                            <option value="Sydney"></option>
+                            <option value="London"></option>
+                            <option value="Remote"></option>
+                        </datalist>
+                    </div>
+                    <div class="field">
+                        <label for="salary">Annual salary</label>
+                        <div class="input-prefix">
+                            <span>$</span>
+                            <InputNumber id="salary" class="input num" @bind-Value="_model.AnnualSalary" step="500" min="0" />
+                        </div>
+                        <ValidationMessage For="() => _model.AnnualSalary" />
+                    </div>
+                </div>
+            </section>
+
+            <div class="form-actions">
+                <a class="btn" href="@(IsNew ? "people" : $"people/{Id}")">Cancel</a>
+                <button type="submit" class="btn btn-primary" disabled="@_saving">@(IsNew ? "Add person" : "Save changes")</button>
+            </div>
+        </EditForm>
+    }
+</div>
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private bool IsNew => Id is null;
+
+    private Employee? _model;
+    private string _original = "";
+    private List<Department> _departments = [];
+    private List<PersonOption> _managers = [];
+    private string? _error;
+    private bool _saving;
+    private bool _missing;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _departments = await Departments.ListAsync();
+        _managers = await People.ManagerOptionsAsync(Id);
+
+        if (IsNew)
+        {
+            _model = new Employee { HireDate = DateOnly.FromDateTime(DateTime.Today.AddDays(14)) };
+            return;
+        }
+
+        _model = await People.GetForEditAsync(Id!.Value);
+        _missing = _model is null;
+        _original = _model?.FullName ?? "";
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _error = null;
+        var result = await People.SaveAsync(_model!);
+        _saving = false;
+
+        if (!result.Succeeded)
+        {
+            _error = result.Error;
+            return;
+        }
+
+        Toasts.Success(IsNew ? $"{_model!.FirstName} has been added." : "Profile updated.");
+        Nav.NavigateTo($"people/{result.Value}");
+    }
+}

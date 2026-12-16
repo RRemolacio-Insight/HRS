@@ -1,0 +1,33 @@
+@if (Open)
+{
+    <div class="scrim" @onclick="Close"></div>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="@_titleId" @onkeydown="OnKey">
+        <header class="drawer-head">
+            <div>
+                <h2 id="@_titleId">@Title</h2>
+                @if (!string.IsNullOrEmpty(Subtitle))
+                {
+                    <p>@Subtitle</p>
+                }
+            </div>
+            <button type="button" class="btn btn-ghost btn-icon" @onclick="Close" aria-label="Close">
+                <Icon Name="x" />
+            </button>
+        </header>
+        @ChildContent
+    </aside>
+}
+
+@code {
+    private readonly string _titleId = $"drawer-{Guid.NewGuid():N}";
+
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private Task Close() => OpenChanged.InvokeAsync(false);
+
+    private Task OnKey(KeyboardEventArgs e) => e.Key == "Escape" ? Close() : Task.CompletedTask;
+}
